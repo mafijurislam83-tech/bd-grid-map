@@ -40,7 +40,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-            - name: Build Debug APK
+      - name: Build Debug APK
         run: flutter build apk --debug
 
       - name: Upload APK Artifact
