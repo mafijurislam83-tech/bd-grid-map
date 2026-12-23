@@ -40,11 +40,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Release APK
-        run: flutter build apk --release
+            - name: Build Debug APK
+        run: flutter build apk --debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bd-grid-map-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: bd-grid-map-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
