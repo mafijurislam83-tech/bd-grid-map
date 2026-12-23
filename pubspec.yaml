@@ -1,5 +1,5 @@
 name: bd_grid_map
-description: BD Grid Map - GPS, Compass, Grid Overlay and Bookmarks
+description: BD Grid Map - GPS, Grid Overlay and Bookmarks
 publish_to: "none"
 version: 1.0.0+1
 
@@ -10,7 +10,6 @@ dependencies:
   flutter:
     sdk: flutter
   geolocator: ^13.0.1
-  flutter_compass: ^0.8.1
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   shared_preferences: ^2.3.2
