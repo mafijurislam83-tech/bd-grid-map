@@ -115,8 +115,11 @@ class _HomeShellState extends State<HomeShell> {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('bookmarks');
     if (raw != null) {
+      final decoded = jsonDecode(raw) as List<dynamic>;
       setState(() {
-        _bookmarks = List>.from(jsonDecode(raw));
+        _bookmarks = decoded
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
       });
     }
   }
@@ -124,7 +127,7 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _saveCurrentBookmark() async {
     if (_pos == null) return;
     final utm = latLonToUtm(_pos!.latitude, _pos!.longitude);
-    final item = {
+    final item = <String, dynamic>{
       'time': DateTime.now().toIso8601String(),
       'lat': _pos!.latitude,
       'lon': _pos!.longitude,
@@ -181,7 +184,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
+    final pages = <Widget>[
       _buildDashboard(),
       _buildMap(),
       _buildBookmarks(),
@@ -369,7 +372,7 @@ class _HomeShellState extends State<HomeShell> {
           leading: const Icon(Icons.location_on, color: Colors.amber),
           title: Text('Zone ${b['zone']} | E:${b['easting']} N:${b['northing']}'),
           subtitle: Text(
-            '${(b['lat'] as double).toStringAsFixed(5)}, ${(b['lon'] as double).toStringAsFixed(5)}',
+            '${(b['lat'] as num).toStringAsFixed(5)}, ${(b['lon'] as num).toStringAsFixed(5)}',
           ),
         );
       },
