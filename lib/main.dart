@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -102,9 +101,7 @@ class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   bool _tracking = true;
   Position? _pos;
-  double? _compassDeg;
   StreamSubscription<Position>? _posSub;
-  StreamSubscription<CompassEvent>? _cmpSub;
   List> _bookmarks = [];
 
   @override
@@ -118,7 +115,9 @@ class _HomeShellState extends State<HomeShell> {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('bookmarks');
     if (raw != null) {
-      setState(() => _bookmarks = List>.from(jsonDecode(raw)));
+      setState(() {
+        _bookmarks = List>.from(jsonDecode(raw));
+      });
     }
   }
 
@@ -149,7 +148,8 @@ class _HomeShellState extends State<HomeShell> {
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
     }
-    if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
       return;
     }
 
@@ -161,19 +161,12 @@ class _HomeShellState extends State<HomeShell> {
       ),
     ).listen((p) => setState(() => _pos = p));
 
-    _cmpSub?.cancel();
-    _cmpSub = FlutterCompass.events?.listen((e) {
-      if (e.heading != null) {
-        setState(() => _compassDeg = (e.heading! + 360) % 360);
-      }
-    });
     setState(() => _tracking = true);
   }
 
   void _toggleTracking() {
     if (_tracking) {
       _posSub?.cancel();
-      _cmpSub?.cancel();
       setState(() => _tracking = false);
     } else {
       _startTracking();
@@ -183,7 +176,6 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _posSub?.cancel();
-    _cmpSub?.cancel();
     super.dispose();
   }
 
@@ -236,7 +228,9 @@ class _HomeShellState extends State<HomeShell> {
     final speedKmh = ((_pos?.speed ?? 0) * 3.6).toStringAsFixed(1);
     final alt = (_pos?.altitude ?? 0).toStringAsFixed(0);
     final acc = (_pos?.accuracy ?? 0).toStringAsFixed(0);
-    final hdg = _compassDeg == null ? 'NA°' : '${_compassDeg!.round()}°';
+    final hdg = (_pos == null || _pos!.heading == 0)
+        ? 'NA°'
+        : '${_pos!.heading.round()}°';
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -254,7 +248,7 @@ class _HomeShellState extends State<HomeShell> {
                 _tile('UTM ZONE', '${utm.zone}${utm.band}', Colors.white),
                 _tile('LAT / LONG', '${lat.toStringAsFixed(5)}\n${lon.toStringAsFixed(5)}', Colors.white),
                 _tile('SPEED', '$speedKmh km/h', const Color(0xFFFFB300)),
-                _tile('COMPASS HDG', hdg, const Color(0xFFFFB300)),
+                _tile('GPS HDG', hdg, const Color(0xFFFFB300)),
                 _tile('ALTITUDE', '${alt}m', const Color(0xFFFFB300)),
                 _tile('ACCURACY', '${acc}m', (_pos?.accuracy ?? 999) > 50 ? Colors.redAccent : Colors.greenAccent),
               ],
@@ -374,7 +368,9 @@ class _HomeShellState extends State<HomeShell> {
         return ListTile(
           leading: const Icon(Icons.location_on, color: Colors.amber),
           title: Text('Zone ${b['zone']} | E:${b['easting']} N:${b['northing']}'),
-          subtitle: Text('${(b['lat'] as double).toStringAsFixed(5)}, ${(b['lon'] as double).toStringAsFixed(5)}'),
+          subtitle: Text(
+            '${(b['lat'] as double).toStringAsFixed(5)}, ${(b['lon'] as double).toStringAsFixed(5)}',
+          ),
         );
       },
     );
