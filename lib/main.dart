@@ -101,8 +101,8 @@ class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   bool _tracking = true;
   Position? _pos;
-  StreamSubscription<Position>? _posSub;
-  List> _bookmarks = [];
+  StreamSubscription? _posSub;
+  List _bookmarks = [];
 
   @override
   void initState() {
@@ -115,19 +115,19 @@ class _HomeShellState extends State<HomeShell> {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('bookmarks');
     if (raw != null) {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      setState(() {
-        _bookmarks = decoded
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      });
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        setState(() {
+          _bookmarks = decoded.map((e) => Map.from(e as Map)).toList();
+        });
+      }
     }
   }
 
   Future<void> _saveCurrentBookmark() async {
     if (_pos == null) return;
     final utm = latLonToUtm(_pos!.latitude, _pos!.longitude);
-    final item = <String, dynamic>{
+    final item = {
       'time': DateTime.now().toIso8601String(),
       'lat': _pos!.latitude,
       'lon': _pos!.longitude,
@@ -156,7 +156,7 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
 
-    _posSub?.cancel();
+    await _posSub?.cancel();
     _posSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
@@ -184,7 +184,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = <Widget>[
+    final pages = [
       _buildDashboard(),
       _buildMap(),
       _buildBookmarks(),
