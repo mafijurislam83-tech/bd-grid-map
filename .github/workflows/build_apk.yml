@@ -24,6 +24,19 @@ jobs:
           flutter-version: "3.27.0"
           channel: "stable"
 
+      - name: Prepare Android project
+        run: |
+          mkdir -p /tmp/app_backup
+          cp pubspec.yaml /tmp/app_backup/
+          cp -r lib /tmp/app_backup/
+          cp android/app/src/main/AndroidManifest.xml /tmp/app_backup/AndroidManifest.xml || true
+          rm -rf android
+          flutter create --org com.example --project-name bd_grid_map .
+          cp /tmp/app_backup/pubspec.yaml pubspec.yaml
+          rm -rf lib
+          cp -r /tmp/app_backup/lib lib
+          cp /tmp/app_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml || true
+
       - name: Install dependencies
         run: flutter pub get
 
