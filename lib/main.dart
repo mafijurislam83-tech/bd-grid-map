@@ -10,11 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const BdGridMapApp());
+  runApp(const BDGridMapApp());
 }
 
-class BdGridMapApp extends StatelessWidget {
-  const BdGridMapApp({super.key});
+class BDGridMapApp extends StatelessWidget {
+  const BDGridMapApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -23,41 +23,39 @@ class BdGridMapApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF121212),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFD32F2F),
-          secondary: Color(0xFFFFB300),
-        ),
+        cardColor: const Color(0xFF1E1E1E),
       ),
-      home: const HomeShell(),
+      home: const GridHomeScreen(),
     );
   }
 }
 
-class UtmResult {
-  final int zone;
-  final String band;
+class GridCoord {
+  final String zoneLabel;
   final double easting;
   final double northing;
-  UtmResult(this.zone, this.band, this.easting, this.northing);
+  GridCoord(this.zoneLabel, this.easting, this.northing);
 }
 
-UtmResult latLonToUtm(double lat, double lon) {
+/// Approximate UTM / Grid projection for quick field reference
+GridCoord latLonToUtm(double lat, double lon) {
+  final zone = ((lon + 180) / 6).floor() + 1;
+  final hemi = lat >= 0 ? 'N' : 'S';
   const a = 6378137.0;
   const f = 1 / 298.257223563;
-  final e2 = 2 * f - f * f;
+  final k0 = 0.9996;
+  final e2 = f * (2 - f);
   final ep2 = e2 / (1 - e2);
-  const k0 = 0.9996;
 
-  final zone = ((lon + 180) / 6).floor() + 1;
-  final lonOrigin = (zone - 1) * 6 - 180 + 3;
   final latRad = lat * math.pi / 180;
+  final lonOrigin = (zone - 1) * 6 - 180 + 3;
   final lonRad = lon * math.pi / 180;
   final lonOriginRad = lonOrigin * math.pi / 180;
 
   final n = a / math.sqrt(1 - e2 * math.sin(latRad) * math.sin(latRad));
   final t = math.tan(latRad) * math.tan(latRad);
   final c = ep2 * math.cos(latRad) * math.cos(latRad);
-  final A = math.cos(latRad) * (lonRad - lonOriginRad);
+  final aa = math.cos(latRad) * (lonRad - lonOriginRad);
 
   final m = a *
       ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * latRad -
@@ -69,111 +67,52 @@ UtmResult latLonToUtm(double lat, double lon) {
 
   final easting = k0 *
           n *
-          (A +
-              (1 - t + c) * math.pow(A, 3) / 6 +
-              (5 - 18 * t + t * t + 72 * c - 58 * ep2) * math.pow(A, 5) / 120) +
+          (aa +
+              (1 - t + c) * math.pow(aa, 3) / 6 +
+              (5 - 18 * t + t * t + 72 * c - 58 * ep2) *
+                  math.pow(aa, 5) /
+                  120) +
       500000.0;
 
   var northing = k0 *
       (m +
           n *
               math.tan(latRad) *
-              (A * A / 2 +
-                  (5 - t + 9 * c + 4 * c * c) * math.pow(A, 4) / 24 +
+              (aa * aa / 2 +
+                  (5 - t + 9 * c + 4 * c * c) * math.pow(aa, 4) / 24 +
                   (61 - 58 * t + t * t + 600 * c - 330 * ep2) *
-                      math.pow(A, 6) /
+                      math.pow(aa, 6) /
                       720));
 
   if (lat < 0) northing += 10000000.0;
-
-  const bands = 'CDEFGHJKLMNPQRSTUVWX';
-  final bandIdx = ((lat + 80) / 8).floor().clamp(0, bands.length - 1);
-  return UtmResult(zone, bands[bandIdx], easting, northing);
+  return GridCoord('$zone$hemi', easting, northing);
 }
 
-class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+class GridHomeScreen extends StatefulWidget {
+  const GridHomeScreen({super.key});
+
   @override
-  State<HomeShell> createState() => _HomeShellState();
+  State<GridHomeScreen> createState() => _GridHomeScreenState();
 }
 
-class _HomeShellState extends State<HomeShell> {
-  int _tab = 0;
-  bool _tracking = true;
-  Position? _pos;
-  StreamSubscription? _posSub;
-  List _bookmarks = [];
+class _GridHomeScreenState extends State<GridHomeScreen> {
+  int _tabIndex = 0;
+  bool _tracking = false;
+  StreamSubscription<Position>? _posSub;
+  Position? _lastPos;
+  String _statusText = 'No GPS Fix';
+  String _gridMode = 'Indian Grid (IIB)';
+  bool _showGridOverlay = true;
+  String _mapLayer = 'Road';
+  LatLng? _selectedPin;
+  List> _bookmarks = [];
+
+  final MapController _mapController = MapController();
 
   @override
   void initState() {
     super.initState();
     _loadBookmarks();
-    _startTracking();
-  }
-
-  Future<void> _loadBookmarks() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('bookmarks');
-    if (raw != null) {
-      final decoded = jsonDecode(raw);
-      if (decoded is List) {
-        setState(() {
-          _bookmarks = decoded.map((e) => Map.from(e as Map)).toList();
-        });
-      }
-    }
-  }
-
-  Future<void> _saveCurrentBookmark() async {
-    if (_pos == null) return;
-    final utm = latLonToUtm(_pos!.latitude, _pos!.longitude);
-    final item = {
-      'time': DateTime.now().toIso8601String(),
-      'lat': _pos!.latitude,
-      'lon': _pos!.longitude,
-      'easting': utm.easting.round(),
-      'northing': utm.northing.round(),
-      'zone': '${utm.zone}${utm.band}',
-    };
-    _bookmarks.insert(0, item);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('bookmarks', jsonEncode(_bookmarks));
-    setState(() {});
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('পয়েন্ট Bookmarks-এ সেভ হয়েছে')),
-      );
-    }
-  }
-
-  Future<void> _startTracking() async {
-    var perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-    }
-    if (perm == LocationPermission.denied ||
-        perm == LocationPermission.deniedForever) {
-      return;
-    }
-
-    await _posSub?.cancel();
-    _posSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 1,
-      ),
-    ).listen((p) => setState(() => _pos = p));
-
-    setState(() => _tracking = true);
-  }
-
-  void _toggleTracking() {
-    if (_tracking) {
-      _posSub?.cancel();
-      setState(() => _tracking = false);
-    } else {
-      _startTracking();
-    }
   }
 
   @override
@@ -182,102 +121,227 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  Future<void> _loadBookmarks() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('bd_grid_bookmarks');
+    if (raw != null) {
+      final list = jsonDecode(raw) as List;
+      setState(() {
+        _bookmarks = list.map((e) => Map<String, dynamic>.from(e)).toList();
+      });
+    }
+  }
+
+  Future<void> _saveBookmark() async {
+    final pos = _lastPos;
+    if (pos == null) return;
+    final utm = latLonToUtm(pos.latitude, pos.longitude);
+    final entry = {
+      'time': DateTime.now().toIso8601String(),
+      'lat': pos.latitude,
+      'lon': pos.longitude,
+      'easting': utm.easting.round(),
+      'northing': utm.northing.round(),
+      'zone': _gridMode,
+    };
+    _bookmarks.insert(0, entry);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('bd_grid_bookmarks', jsonEncode(_bookmarks));
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Point saved to Bookmarks')),
+      );
+    }
+  }
+
+  Future<void> _toggleTracking() async {
+    if (_tracking) {
+      await _posSub?.cancel();
+      setState(() {
+        _tracking = false;
+        _statusText = 'Stopped';
+      });
+      return;
+    }
+
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) {
+      setState(() => _statusText = 'Location OFF');
+      return;
+    }
+
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      setState(() => _statusText = 'Permission Denied');
+      return;
+    }
+
+    setState(() {
+      _tracking = true;
+      _statusText = 'Acquiring GPS...';
+    });
+
+    _posSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 1,
+      ),
+    ).listen((pos) {
+      setState(() {
+        _lastPos = pos;
+        _statusText = 'GPS Locked';
+      });
+    });
+  }
+
+  String _tileUrl() {
+    switch (_mapLayer) {
+      case 'Sat':
+      case 'Hyb':
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      case 'Trn':
+        return 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png';
+      default:
+        return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      _buildDashboard(),
-      _buildMap(),
-      _buildBookmarks(),
-    ];
+    final pos = _lastPos;
+    final utm = pos != null
+        ? latLonToUtm(pos.latitude, pos.longitude)
+        : GridCoord('IIB', 0, 0);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('BD Grid Map'),
-        backgroundColor: const Color(0xFF1C1C1C),
+        backgroundColor: const Color(0xFF1A1A1A),
+        leadingWidth: 92,
+        leading: TextButton.icon(
+          onPressed: () => SystemNavigator.pop(),
+          icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+          label: const Text('Exit', style: TextStyle(color: Colors.white70)),
+        ),
+        title: Text(
+          _tabIndex == 1 ? 'BD Grid Map: Map' : 'BD Grid Map',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        ),
+        centerTitle: true,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.copy),
-            tooltip: 'Copy Grid',
-            onPressed: () {
-              if (_pos == null) return;
-              final utm = latLonToUtm(_pos!.latitude, _pos!.longitude);
-              final txt =
-                  'Zone ${utm.zone}${utm.band} | E:${utm.easting.round()} N:${utm.northing.round()} | ${_pos!.latitude.toStringAsFixed(5)}, ${_pos!.longitude.toStringAsFixed(5)}';
-              Clipboard.setData(ClipboardData(text: txt));
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('কোঅর্ডিনেট কপি হয়েছে')),
-              );
-            },
-          )
+          TextButton.icon(
+            onPressed: _openSettingsSheet,
+            icon: const Icon(Icons.settings, color: Colors.white70, size: 18),
+            label: const Text('Settings', style: TextStyle(color: Colors.white70)),
+          ),
         ],
       ),
-      body: pages[_tab],
+      body: IndexedStack(
+        index: _tabIndex,
+        children: [
+          _buildGridTab(pos, utm),
+          _buildMapTab(pos),
+          _buildShareTab(pos, utm),
+          _buildConverterTab(),
+          _buildBookmarksTab(),
+        ],
+      ),
       bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _tab,
-        onTap: (i) => setState(() => _tab = i),
+        currentIndex: _tabIndex,
+        type: BottomNavigationBarType.fixed,
+        backgroundColor: const Color(0xFF1A1A1A),
+        selectedItemColor: const Color(0xFFE53935),
+        unselectedItemColor: Colors.white70,
+        onTap: (i) => setState(() => _tabIndex = i),
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.grid_on), label: 'Grid'),
+          BottomNavigationBarItem(icon: Icon(Icons.grid_view), label: 'Grid'),
           BottomNavigationBarItem(icon: Icon(Icons.map), label: 'Map'),
-          BottomNavigationBarItem(icon: Icon(Icons.bookmark), label: 'Saved'),
+          BottomNavigationBarItem(icon: Icon(Icons.share), label: 'Share'),
+          BottomNavigationBarItem(icon: Icon(Icons.calculate), label: 'Conv'),
+          BottomNavigationBarItem(icon: Icon(Icons.bookmark), label: 'Bookmarks'),
         ],
       ),
     );
   }
 
-  Widget _buildDashboard() {
-    final lat = _pos?.latitude ?? 0;
-    final lon = _pos?.longitude ?? 0;
-    final utm = latLonToUtm(lat, lon);
-    final speedKmh = ((_pos?.speed ?? 0) * 3.6).toStringAsFixed(1);
-    final alt = (_pos?.altitude ?? 0).toStringAsFixed(0);
-    final acc = (_pos?.accuracy ?? 0).toStringAsFixed(0);
-    final hdg = (_pos == null || _pos!.heading == 0)
+  Widget _buildGridTab(Position? pos, GridCoord utm) {
+    final eastStr = pos == null ? '---' : utm.easting.toStringAsFixed(0);
+    final northStr = pos == null ? '---' : utm.northing.toStringAsFixed(0);
+    final latStr = pos == null ? '0.00000' : pos.latitude.toStringAsFixed(5);
+    final lonStr = pos == null ? '0.00000' : pos.longitude.toStringAsFixed(5);
+    final speedStr =
+        pos == null ? '0' : (pos.speed * 3.6).toStringAsFixed(1);
+    final hdgStr = pos == null || pos.heading < 0
         ? 'NA°'
-        : '${_pos!.heading.round()}°';
+        : '${pos.heading.toStringAsFixed(0)}°';
+    final altStr = pos == null ? '---' : '${pos.altitude.toStringAsFixed(0)}m';
+    final accStr = pos == null ? '---' : '${pos.accuracy.toStringAsFixed(0)}m';
 
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       child: Column(
         children: [
+          Text(
+            _statusText,
+            style: TextStyle(
+              color: pos != null ? Colors.greenAccent : Colors.amber,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
           Expanded(
             child: GridView.count(
               crossAxisCount: 2,
-              childAspectRatio: 1.55,
+              childAspectRatio: 1.85,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
               children: [
-                _tile('EASTING', '${utm.easting.round()}m', const Color(0xFFFFB300)),
-                _tile('NORTHING', '${utm.northing.round()}m', const Color(0xFFFFB300)),
-                _tile('UTM ZONE', '${utm.zone}${utm.band}', Colors.white),
-                _tile('LAT / LONG', '${lat.toStringAsFixed(5)}\n${lon.toStringAsFixed(5)}', Colors.white),
-                _tile('SPEED', '$speedKmh km/h', const Color(0xFFFFB300)),
-                _tile('GPS HDG', hdg, const Color(0xFFFFB300)),
-                _tile('ALTITUDE', '${alt}m', const Color(0xFFFFB300)),
-                _tile('ACCURACY', '${acc}m', (_pos?.accuracy ?? 999) > 50 ? Colors.redAccent : Colors.greenAccent),
+                _metricTile('EASTING', eastStr, const Color(0xFFFFB300)),
+                _metricTile('NORTHING', northStr, const Color(0xFFFFB300)),
+                _metricTile('GRID / ZONE', _gridMode, const Color(0xFFFFB300)),
+                _metricTile('LAT / LONG', '$latStr\n$lonStr', const Color(0xFFFFB300)),
+                _metricTile('SPEED (km/h)', speedStr, const Color(0xFFFFB300)),
+                _metricTile('TIME', _formatClock(DateTime.now()), const Color(0xFFFFB300)),
+                _metricTile('GPS HDG', hdgStr, const Color(0xFFFFB300)),
+                _metricTile('COMPASS HDG', '---', const Color(0xFFFFB300)),
+                _metricTile('ALTITUDE', altStr, const Color(0xFFFFB300)),
+                _metricTile('ACCURACY', accStr, const Color(0xFFFFB300)),
               ],
             ),
           ),
+          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _tracking ? const Color(0xFFD32F2F) : Colors.green,
+                    backgroundColor:
+                        _tracking ? const Color(0xFFD32F2F) : const Color(0xFF2E7D32),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   onPressed: _toggleTracking,
-                  child: Text(_tracking ? 'Stop' : 'Start'),
+                  child: Text(
+                    _tracking ? 'Stop' : 'Start',
+                    style: const TextStyle(fontSize: 17, color: Colors.white),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF333333),
+                    backgroundColor: const Color(0xFF2C2C2C),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
-                  onPressed: _saveCurrentBookmark,
-                  child: const Text('Save'),
+                  onPressed: pos == null ? null : _saveBookmark,
+                  child: const Text(
+                    'Save',
+                    style: TextStyle(fontSize: 17, color: Colors.white),
+                  ),
                 ),
               ),
             ],
@@ -287,95 +351,300 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _tile(String label, String value, Color color) {
+  Widget _metricTile(String label, String value, Color valueColor) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF1F1F1F),
+        color: const Color(0xFF1C1C1C),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: Colors.white12),
       ),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: Colors.white70)),
-          const SizedBox(height: 6),
+          Text(label, style: const TextStyle(fontSize: 11, color: Colors.white60)),
+          const SizedBox(height: 4),
           Text(
             value,
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: valueColor,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildMap() {
-    final center = _pos != null
-        ? LatLng(_pos!.latitude, _pos!.longitude)
-        : const LatLng(23.188, 91.878);
+  Widget _buildMapTab(Position? pos) {
+    final center = _selectedPin ??
+        (pos != null
+            ? LatLng(pos.latitude, pos.longitude)
+            : const LatLng(23.064, 91.856));
 
-    return FlutterMap(
-      options: MapOptions(initialCenter: center, initialZoom: 12),
+    return Column(
       children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.example.bd_grid_map',
+        Expanded(
+          child: Stack(
+            children: [
+              FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: center,
+                  initialZoom: 14,
+                  onTap: (_, latlng) => setState(() => _selectedPin = latlng),
+                ),
+                children: [
+                  TileLayer(urlTemplate: _tileUrl()),
+                  if (_showGridOverlay) _buildGridLinesLayer(center),
+                  MarkerLayer(
+                    markers: [
+                      if (pos != null)
+                        Marker(
+                          point: LatLng(pos.latitude, pos.longitude),
+                          width: 36,
+                          height: 36,
+                          child: const Icon(Icons.location_pin,
+                              color: Colors.red, size: 36),
+                        ),
+                      if (_selectedPin != null)
+                        Marker(
+                          point: _selectedPin!,
+                          width: 36,
+                          height: 36,
+                          child: const Icon(Icons.location_pin,
+                              color: Colors.blueAccent, size: 36),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              if (_showGridOverlay)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    color: Colors.black54,
+                    child: Text(
+                      'Grid: $_gridMode\n1 SQ = 1km',
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                    ),
+                  ),
+                ),
+              if (_selectedPin != null)
+                Positioned(
+                  top: 60,
+                  left: 12,
+                  right: 12,
+                  child: _buildPinCallout(_selectedPin!),
+                ),
+            ],
+          ),
         ),
-        PolylineLayer(polylines: _buildApproxGridLines(center)),
-        MarkerLayer(
-          markers: [
-            Marker(
-              point: center,
-              width: 40,
-              height: 40,
-              child: const Icon(Icons.my_location, color: Colors.redAccent, size: 32),
-            ),
-          ],
-        ),
+        _buildMapControls(pos),
       ],
     );
   }
 
-  List<Polyline> _buildApproxGridLines(LatLng center) {
-    const step = 0.09;
-    final lines = <Polyline>[];
-    final baseLat = (center.latitude / step).floor() * step;
-    final baseLon = (center.longitude / step).floor() * step;
-
-    for (var i = -5; i <= 5; i++) {
-      final lat = baseLat + i * step;
-      lines.add(Polyline(
-        points: [LatLng(lat, baseLon - 0.6), LatLng(lat, baseLon + 0.6)],
-        color: Colors.red.withValues(alpha: 0.55),
-        strokeWidth: 1.5,
-      ));
-      final lon = baseLon + i * step;
-      lines.add(Polyline(
-        points: [LatLng(baseLat - 0.6, lon), LatLng(baseLat + 0.6, lon)],
-        color: Colors.red.withValues(alpha: 0.55),
-        strokeWidth: 1.5,
-      ));
-    }
-    return lines;
+  Widget _buildPinCallout(LatLng p) {
+    final utm = latLonToUtm(p.latitude, p.longitude);
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        'Pin: Easting:${utm.easting.round()} Northing:${utm.northing.round()}',
+        style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w600),
+      ),
+    );
   }
 
-  Widget _buildBookmarks() {
+  Widget _buildGridLinesLayer(LatLng center) {
+    final polylines = <Polyline>[];
+    const step = 0.009; // ~1km approximate latitude step
+    for (var i = -6; i <= 6; i++) {
+      final lat = center.latitude + i * step;
+      polylines.add(Polyline(
+        points: [LatLng(lat, center.longitude - 0.1), LatLng(lat, center.longitude + 0.1)],
+        color: Colors.red.withValues(alpha: 0.65),
+        strokeWidth: 1.2,
+      ));
+      final lon = center.longitude + i * step;
+      polylines.add(Polyline(
+        points: [LatLng(center.latitude - 0.1, lon), LatLng(center.latitude + 0.1, lon)],
+        color: Colors.red.withValues(alpha: 0.65),
+        strokeWidth: 1.2,
+      ));
+    }
+    return PolylineLayer(polylines: polylines);
+  }
+
+  Widget _buildMapControls(Position? pos) {
+    return Container(
+      color: const Color(0xFF1A1A1A),
+      padding: const EdgeInsets.all(6),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _mapBtn('Locate Me', false, () {
+                if (pos != null) {
+                  _mapController.move(LatLng(pos.latitude, pos.longitude), 15);
+                }
+              }),
+              _mapBtn('Home', false, () {
+                _mapController.move(const LatLng(23.064, 91.856), 13);
+              }),
+              _mapBtn('Grid', _showGridOverlay, () {
+                setState(() => _showGridOverlay = !_showGridOverlay);
+              }),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: ['Hyb', 'Trn', 'Sat', 'Road'].map((layer) {
+              return _mapBtn(layer, _mapLayer == layer, () {
+                setState(() => _mapLayer = layer);
+              });
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mapBtn(String label, bool active, VoidCallback onTap) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: active ? const Color(0xFFD32F2F) : const Color(0xFF2E2E2E),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+          ),
+          onPressed: onTap,
+          child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShareTab(Position? pos, GridCoord utm) {
+    final text = pos == null
+        ? 'No GPS fix yet.'
+        : 'BD Grid Map\n$_gridMode\nEasting: ${utm.easting.round()}\nNorthing: ${utm.northing.round()}\nLat/Lon: ${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}';
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            color: const Color(0xFF1E1E1E),
+            child: SelectableText(text),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Coordinates copied')),
+              );
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('Copy Coordinates'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConverterTab() {
+    final latCtrl = TextEditingController(text: '23.064');
+    final lonCtrl = TextEditingController(text: '91.856');
+    return StatefulBuilder(
+      builder: (context, setLocal) {
+        final lat = double.tryParse(latCtrl.text) ?? 0;
+        final lon = double.tryParse(lonCtrl.text) ?? 0;
+        final utm = latLonToUtm(lat, lon);
+        return Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              TextField(
+                controller: latCtrl,
+                decoration: const InputDecoration(labelText: 'Latitude'),
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setLocal(() {}),
+              ),
+              TextField(
+                controller: lonCtrl,
+                decoration: const InputDecoration(labelText: 'Longitude'),
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setLocal(() {}),
+              ),
+              const SizedBox(height: 20),
+              Text('Zone: ${utm.zoneLabel}'),
+              Text('Easting: ${utm.easting.toStringAsFixed(1)}'),
+              Text('Northing: ${utm.northing.toStringAsFixed(1)}'),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBookmarksTab() {
     if (_bookmarks.isEmpty) {
-      return const Center(child: Text('কোনো পয়েন্ট সেভ করা নেই'));
+      return const Center(child: Text('No saved bookmarks yet.'));
     }
     return ListView.builder(
       itemCount: _bookmarks.length,
       itemBuilder: (_, i) {
         final b = _bookmarks[i];
         return ListTile(
-          leading: const Icon(Icons.location_on, color: Colors.amber),
-          title: Text('Zone ${b['zone']} | E:${b['easting']} N:${b['northing']}'),
-          subtitle: Text(
-            '${(b['lat'] as num).toStringAsFixed(5)}, ${(b['lon'] as num).toStringAsFixed(5)}',
-          ),
+          title: Text('E: ${b['easting']}  N: ${b['northing']}'),
+          subtitle: Text('${b['zone']} • ${b['time']}'),
+          onTap: () {
+            setState(() {
+              _selectedPin = LatLng(b['lat'], b['lon']);
+              _tabIndex = 1;
+            });
+          },
         );
       },
     );
+  }
+
+  void _openSettingsSheet() {
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: ['Indian Grid (IIB)', 'UTM Zone 46N', 'UTM Zone 45N'].map((m) {
+          return RadioListTile<String>(
+            title: Text(m),
+            value: m,
+            groupValue: _gridMode,
+            onChanged: (v) {
+              if (v != null) setState(() => _gridMode = v);
+              Navigator.pop(context);
+            },
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  String _formatClock(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final s = dt.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
   }
 }
