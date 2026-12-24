@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build APK
 
 on:
   workflow_dispatch:
@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -15,7 +16,7 @@ jobs:
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: "temurin"
           java-version: "17"
 
       - name: Set up Flutter
@@ -26,19 +27,19 @@ jobs:
 
       - name: Prepare Android project
         run: |
-          mkdir -p /tmp/app_backup
-          cp pubspec.yaml /tmp/app_backup/
-          cp -r lib /tmp/app_backup/
-          cp android/app/src/main/AndroidManifest.xml /tmp/app_backup/AndroidManifest.xml || true
-          rm -rf android
-          flutter create --org com.example --project-name bd_grid_map .
-          cp /tmp/app_backup/pubspec.yaml pubspec.yaml
-          rm -rf lib
-          cp -r /tmp/app_backup/lib lib
-          cp /tmp/app_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml || true
+          flutter create --platforms=android --org com.mafijur --project-name bd_grid_map .
+          flutter pub get
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Set custom applicationId
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            sed -i 's/applicationId = "com.example.bd_grid_map"/applicationId = "com.mafijur.bdgridmap"/g' android/app/build.gradle.kts
+            sed -i 's/namespace = "com.example.bd_grid_map"/namespace = "com.mafijur.bdgridmap"/g' android/app/build.gradle.kts
+          fi
+          if [ -f android/app/build.gradle ]; then
+            sed -i 's/applicationId "com.example.bd_grid_map"/applicationId "com.mafijur.bdgridmap"/g' android/app/build.gradle
+            sed -i 's/namespace "com.example.bd_grid_map"/namespace "com.mafijur.bdgridmap"/g' android/app/build.gradle
+          fi
 
       - name: Build Debug APK
         run: flutter build apk --debug
