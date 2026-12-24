@@ -8,6 +8,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+typedef BookmarkItem = Map<String, dynamic>;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const BDGridMapApp());
@@ -104,7 +106,7 @@ class _GridHomeScreenState extends State<GridHomeScreen> {
   bool _showGridOverlay = true;
   String _mapLayer = 'Road';
   LatLng? _selectedPin;
-  List> _bookmarks = [];
+  List<BookmarkItem> _bookmarks = [];
 
   final MapController _mapController = MapController();
 
@@ -123,13 +125,18 @@ class _GridHomeScreenState extends State<GridHomeScreen> {
   Future<void> _loadBookmarks() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('bd_grid_bookmarks');
-    if (raw != null) {
-      final decoded = jsonDecode(raw) as List<dynamic>;
-      setState(() {
-        _bookmarks = decoded
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-      });
+    if (raw == null || raw.isEmpty) return;
+    final dynamic decoded = jsonDecode(raw);
+    if (decoded is List) {
+      final loaded = <BookmarkItem>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          loaded.add(item.map((k, v) => MapEntry(k.toString(), v)));
+        }
+      }
+      if (mounted) {
+        setState(() => _bookmarks = loaded);
+      }
     }
   }
 
@@ -137,7 +144,7 @@ class _GridHomeScreenState extends State<GridHomeScreen> {
     final pos = _lastPos;
     if (pos == null) return;
     final utm = latLonToUtm(pos.latitude, pos.longitude);
-    final entry = {
+    final BookmarkItem entry = {
       'time': DateTime.now().toIso8601String(),
       'lat': pos.latitude,
       'lon': pos.longitude,
